@@ -524,7 +524,10 @@ function makeScene(canvas) {
   // màn phụ: vẽ thêm một góc nhìn vào khung q (theo điểm ảnh màn hình)
   function inset(q, p, t, fov, hf) {
     const H = canvas.clientHeight; eye.aspect = q.width / q.height; eye.fov = Math.min(80, Math.max(fov, 2 * Math.atan(Math.tan(hf * Math.PI / 360) / eye.aspect) * 180 / Math.PI)); eye.position.set(...p); eye.up.copy(UP); eye.lookAt(...t); eye.updateProjectionMatrix();
-    return () => { const y = H - q.top - q.height; rn.setScissorTest(true); rn.setScissor(q.left, y, q.width, q.height); rn.setViewport(q.left, y, q.width, q.height); rn.shadowMap.autoUpdate = false; draw(eye); rn.shadowMap.autoUpdate = true; rn.setScissorTest(false); rn.setViewport(0, 0, canvas.clientWidth, H); };
+    return () => { const y = H - q.top - q.height; rn.setScissorTest(true); rn.setScissor(q.left, y, q.width, q.height); rn.setViewport(q.left, y, q.width, q.height); rn.shadowMap.autoUpdate = false;
+      // màn phụ nhỏ nên bi ở xa được vẽ to hơn một chút cho dễ thấy
+      for (const { m } of balls) m.scale.setScalar(Math.min(2, Math.max(1, 5.5 * 2 * Math.tan(eye.fov * Math.PI / 360) * eye.position.distanceTo(m.position) / (R * q.height))));
+      draw(eye); for (const { m } of balls) m.scale.setScalar(1); rn.shadowMap.autoUpdate = true; rn.setScissorTest(false); rn.setViewport(0, 0, canvas.clientWidth, H); };
   }
   buildCue('ho_phach');
   return { size, look, glide, render, placeBalls, placeCue, lines, ghost, pick, toTable, cam, eye, inset, aimFor, get aspect() { return aspect; }, setCue: buildCue, setCloth(n) { const c = CLOTH[n] || CLOTH.xanh; cloth.map = cush.map = grain(c); } };
@@ -696,12 +699,15 @@ function makeScene(canvas) {
     return [P, P.map((v, i) => v + F[i]), fov, 1];
   }
   const lean = () => clamp((shot.el / D - 18) / 30, 0, 1); // dựng cơ cao thì nhìn lệch sang bên để cơ không che bi
-  function allPose(box) {
-    const b = balls[me()], c = Math.cos(shot.ang), s = Math.sin(shot.ang), a = shot.ang - lean() * .85, cue = [b.x, R, b.z], see = balls.filter(o => o === b || (o.x - b.x) * c + (o.z - b.z) * s > -.06);
-    let t = Math.max(phi, 24 * lean() + 12); // hai bi che nhau thì nâng máy quay
-    for (; t < 56; t += 2) { const st = Math.sin(t * D), ca = Math.cos(a), sa = Math.sin(a); if (see.every((p, i) => see.every((q, j) => j <= i || Math.hypot((p.x - q.x) * -sa + (p.z - q.z) * ca, ((p.x - q.x) * ca + (p.z - q.z) * sa) * st) > R * 1.5))) break; }
+  const ahead = o => { const b = balls[me()]; return (o.x - b.x) * Math.cos(shot.ang) + (o.z - b.z) * Math.sin(shot.ang) > -.06; };
+  function allPose(box, every) { // every: lấy cả bi nằm sau người đánh
+    const b = balls[me()], c = Math.cos(shot.ang), s = Math.sin(shot.ang), a = shot.ang - lean() * .85, cue = [b.x, R, b.z], see = balls.filter(o => every || o === b || ahead(o));
+    let t = Math.max(every ? (balls.every(ahead) ? 30 : 48) : phi, 24 * lean() + 12); // hai bi che nhau thì nâng máy quay
+    for (; t < 60; t += 2) { const st = Math.sin(t * D), ca = Math.cos(a), sa = Math.sin(a); if (see.every((p, i) => see.every((q, j) => j <= i || Math.hypot((p.x - q.x) * -sa + (p.z - q.z) * ca, ((p.x - q.x) * ca + (p.z - q.z) * sa) * st) > R * 1.5))) break; }
     return frame(a, t, see.map(o => [o.x, R, o.z]).concat([[b.x - c * .07, R, b.z - s * .07]]), cue, box);
   }
+  // màn phụ: khi màn chính không thấy đủ ba bi thì màn phụ phải thấy đủ
+  const pipFull = () => !top && (eyeMain || !balls.every(ahead)), pipBox = q => ({ l: 8, r: q.width - 8, t: 16, b: q.height - 30, w: q.width, h: q.height });
   // góc nhìn của người đánh: sát sau cơ
   function eyePose() {
     const b = balls[me()], st = lean(), a = shot.ang - st * .85, p = Math.max(pit, st * .55), c = Math.cos(a), s = Math.sin(a), ds = .56 + .25 * p, tl = .5 - st * .22;
@@ -729,7 +735,7 @@ function makeScene(canvas) {
     if (move || dirty) {
       dirty = false; view.aimFor(view.cam); if (phase === 'aim' && pred) drawGuide(); view.render(ms);
       if (phase === 'aim' && human() && $('tech').hidden && $('pause').hidden) { // màn phụ
-        const q = $('pip').getBoundingClientRect(), o = eyeMain && !top ? allPose({ l: 6, r: q.width - 6, t: 8, b: q.height - 28, w: q.width, h: q.height }) : eyePose(); if (q.width > 20) { const go = view.inset({ left: q.left + 2, top: q.top + 2, width: q.width - 4, height: q.height - 4 }, ...o); view.aimFor(view.eye); if (pred) drawGuide(); go(); }
+        const q = $('pip').getBoundingClientRect(), full = pipFull(), o = full ? allPose(pipBox(q), true) : eyePose(); $('pipT').textContent = full ? 'Thấy đủ 3 bi' : 'Mắt người đánh'; if (q.width > 20) { const go = view.inset({ left: q.left + 2, top: q.top + 2, width: q.width - 4, height: q.height - 4 }, ...o); view.aimFor(view.eye); if (pred) drawGuide(); go(); }
       }
     }
   }
@@ -767,9 +773,8 @@ function makeScene(canvas) {
     const k = e.key, f = e.shiftKey ? .0006 : .004; if (k === 'ArrowLeft') shot.ang -= f; else if (k === 'ArrowRight') shot.ang += f; else if (k === 'ArrowUp') shot.pw = clamp(shot.pw + 1, 3, 100); else if (k === 'ArrowDown') shot.pw = clamp(shot.pw - 1, 3, 100); else if ((k === ' ' || k === 'Enter') && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat) fire(); return; } else if (k === 'v') { $('bView').click(); return; } else if (k === 'Escape') { $('bPause').click(); return; } else return;
     e.preventDefault(); aimed();
   });
-  const pipName = () => { $('pipT').textContent = eyeMain && !top ? 'Thấy đủ bi' : 'Mắt người đánh'; };
-  $('bView').onclick = () => { top = !top; pipName(); dirty = true; toast(top ? 'Nhìn từ trên' : eyeMain ? 'Mắt người đánh' : 'Thấy đủ bi', false, 700); };
-  $('pip').onclick = () => { if (top) { top = false; eyeMain = true; } else eyeMain = !eyeMain; pipName(); dirty = true; }; $('pip').setAttribute('aria-label', 'Đổi chỗ màn chính và màn phụ'); pipName();
+  $('bView').onclick = () => { top = !top; dirty = true; toast(top ? 'Nhìn từ trên' : eyeMain ? 'Mắt người đánh' : 'Thấy đủ bi', false, 700); };
+  $('pip').onclick = () => { if (top) { top = false; eyeMain = true; } else eyeMain = !eyeMain; dirty = true; }; $('pip').setAttribute('aria-label', 'Đổi chỗ màn chính và màn phụ');
   $('bPause').onclick = () => show('pause'); $('paGo').onclick = () => { show(phase === 'wait' && G.mode === 'two' ? 'turn' : null); }; $('paMenu').onclick = () => { if (phase !== 'run' && phase !== 'stroke' && G.mode !== 'lesson') keep(); menu(); }; $('paSet').onclick = () => { backTo = 'pause'; openSet(); };
   $('bUndo').onclick = () => { if (!undo || phase !== 'aim') return; balls = Phys.copy(undo.b); shot = { ...undo.shot }; elUser = undo.elUser; undo = null; view.placeBalls(balls); aimed(); hud(); };
   const arrange = () => { phase = 'place'; $('bDrill').hidden = !drill; hud(); drawGuide(); dirty = true; view.placeBalls(balls); };
@@ -815,13 +820,14 @@ function makeScene(canvas) {
   const fit = () => { view.size(); dirty = true; if (phase === 'aim') stale = true; }; addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250)); document.addEventListener('visibilitychange', () => { last = performance.now(); dirty = true; });
   $('c').addEventListener('webglcontextlost', e => e.preventDefault()); $('c').addEventListener('webglcontextrestored', () => location.reload());
   document.addEventListener('contextmenu', e => { if (!/INPUT/.test(e.target.tagName)) e.preventDefault(); });
-  window.QF = { back() { if (!$('pause').hidden) $('paGo').click(); else if (!$('tech').hidden) $('tech').hidden = true; else if (phase === 'menu' && !$('menu').hidden) return false; else if ($('hud').hidden) menu(); else show('pause'); return true; }, toScreen(x, z) { const v = new THREE.Vector3(x, R, z).project(view.cam); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }, fitTest(n) { // dùng khi thử: xếp bi ngẫu nhiên, đếm lần có bi lọt ra ngoài phần trống
-      const keep = balls, ka = shot.ang; let bad = 0, small = 1e9, sum = 0; const o = room();
+  window.QF = { back() { if (!$('pause').hidden) $('paGo').click(); else if (!$('tech').hidden) $('tech').hidden = true; else if (phase === 'menu' && !$('menu').hidden) return false; else if ($('hud').hidden) menu(); else show('pause'); return true; }, toScreen(x, z) { const v = new THREE.Vector3(x, R, z).project(view.cam); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }, fitTest(n, pw = 118, ph = 150) { // dùng khi thử: xếp bi ngẫu nhiên, đếm lần có bi lọt ra ngoài phần trống
+      const keep = balls, ka = shot.ang; let bad = 0, pip = 0, small = 1e9, sum = 0; const o = room();
       for (let i = 0; i < n; i++) {
         balls = [0, 1, 2].map(() => Phys.ball((Math.random() - .5) * 2.75, (Math.random() - .5) * 1.33)); shot.ang = Math.random() * 6.283; const b = balls[me()], q = allPose(), c = new THREE.PerspectiveCamera(q[2], o.w / o.h, .03, 40); c.position.set(...q[0]); c.lookAt(...q[1]); c.updateMatrixWorld();
+        { const m = pipBox({ width: pw, height: ph }), e = allPose(m, true), k = new THREE.PerspectiveCamera(e[2], pw / ph, .03, 40); k.position.set(...e[0]); k.lookAt(...e[1]); k.updateMatrixWorld(); balls.forEach(t => { const v = new THREE.Vector3(t.x, R, t.z).project(k), x = (v.x + 1) / 2 * pw, y = (1 - v.y) / 2 * ph; if (v.z > 1 || x < m.l || x > m.r || y < m.t || y > m.b) pip++; }); }
         balls.forEach(t => { if (t !== b && (t.x - b.x) * Math.cos(shot.ang) + (t.z - b.z) * Math.sin(shot.ang) <= -.06) return; const v = new THREE.Vector3(t.x, R, t.z), px = R * o.h / Math.tan(q[2] * D / 2) / v.distanceTo(c.position); v.project(c); const x = (v.x + 1) / 2 * o.w, y = (1 - v.y) / 2 * o.h; if (v.z > 1 || x < o.l || x > o.r || y < o.t || y > o.b) bad++; small = Math.min(small, px); sum += px / n / 3; });
       }
-      balls = keep; shot.ang = ka; return { bad, small: +small.toFixed(1), room: [o.l, o.r, o.t, o.b].map(Math.round) };
+      balls = keep; shot.ang = ka; return { bad, pip, small: +small.toFixed(1), room: [o.l, o.r, o.t, o.b].map(Math.round) };
     }, get state() { return { phase, G, shot, balls, pred, elUser }; } };
   fit(); menu(); view.placeBalls(balls); camera(); view.glide(1); requestAnimationFrame(t => { last = t; loop(t); });
 })();
